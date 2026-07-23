@@ -223,10 +223,91 @@ function resetState() {
     robots:[], trucks:[], bridges:[], cranes:[],
     flowQueue:[], flowTimer:0, flowInt:5,
     selected:null, msgs:[], particles:[], bonuses:[],
-    bridgeMode:false, bridgeCount:3, bonusCount:0
+    bridgeMode:false, bridgeCount:3, bonusCount:0,
+    mouseX:0, mouseY:0, hover:null,
+    hints:[], hintTimer:0, tipIdx:0,
+    trucksDone:0, combo:0, comboTimer:0,
+    tutorialStep:0, tutorialShown:false,
+    warnTime:false, warnFlow:false
   };
 }
 resetState();
+
+// ═══════════════ ПОДСКАЗКИ / ТУТОРИАЛ / ДОСТИЖЕНИЯ ═══════════════
+const TIPS = [
+  '💡 Кликни робота, потом кликни портал — он побежит!',
+  '💡 Навыки робота должны совпадать с навыком портала',
+  '💡 Смотри очередь потока внизу экрана',
+  '💡 Мостики помогают обойти пересечения',
+  '💡 ПКМ снимает выбор робота',
+  '💡 Бонусы на поле дают время, очки или мостики',
+  '💡 Если робот ждёт — значит пересекается с другим',
+  '💡 Краны перевозят роботов через потоки',
+  '💡 Нажми P или Esc для паузы',
+  '💡 Клавиша B включает режим строительства мостиков'
+];
+
+const LEVEL_TIPS = [
+  'Тут всего 2 портала — идеально для начала!',
+  'Здесь конвейеры пересекаются — используй мостики!',
+  '4 типа роботов — следи за навыками!',
+  'Появились Хакеры и Инженеры — новые навыки!',
+  '5 порталов — планируй поток заранее!',
+  'Большой завод — краны спасут от коллизий!',
+  'Сложная логистика — следи за очередью потока!',
+  'Квантовый терминал — 7 порталов, фокус!',
+  'Почти финал — тут нужно думать быстро!',
+  'Финальный уровень — покажи кто тут босс!'
+];
+
+const ACHIEVEMENTS = {
+  firstTruck: { text:'✅ Первый грузовик загружен!', color:'#44ff88' },
+  fiveTrucks: { text:'🔥 5 грузовиков загружено!', color:'#ffcc00' },
+  tenTrucks:  { text:'💎 10 грузовиков — машина!', color:'#00e5ff' },
+  combo3:     { text:'⚡ Комбо x3 — быстро!', color:'#ff8844' },
+  combo5:     { text:'🌟 Комбо x5 — невероятно!', color:'#ff44ff' },
+  noErrors:   { text:'🏆 Без единой ошибки!', color:'#44ff88' },
+  bonusCollect:{ text:'🎁 Бонус собран!', color:'#ffcc00' },
+  bridgeBuilt: { text:'🌉 Мостик построен!', color:'#8a7a5a' },
+  robotWait:   { text:'⏳ Робот ждёт — пересечение!', color:'#ffcc00' },
+  nearEnd:     { text:'⏰ Время почти вышло!', color:'#ff4444' },
+  almostDone:  { text:'📦 Грузовик почти полон!', color:'#44ccff' },
+  flowFlood:   { text:'📋 Поток заполняется — поторопись!', color:'#ff8844' }
+};
+
+function addHint(text, color, x, y) {
+  S.hints.push({ text, color: color||'#00e5ff', t:3, x: x||W/2, y: y||H/2, vy:-25 });
+}
+
+function addTip() {
+  const tip = TIPS[S.tipIdx % TIPS.length];
+  S.tipIdx++;
+  addMsg(tip, '#8899aa');
+}
+
+function showAchievement(key) {
+  const a = ACHIEVEMENTS[key];
+  if(!a) return;
+  addMsg(a.text, a.color);
+  addPart(W/2, 60, a.color, 10);
+}
+
+function showLevelWelcome(idx) {
+  const L = LEVELS[idx % LEVELS.length];
+  addMsg(`📍 Уровень ${idx+1}: ${L.name}`, '#00e5ff');
+  setTimeout(()=> addHint(LEVEL_TIPS[idx % LEVEL_TIPS.length], '#8899aa'), 1500);
+  if(idx === 0) {
+    setTimeout(()=> addHint('Шаг 1: Кликни на робота слева 👈', '#00ff88', W*0.15, H*0.45), 2500);
+    setTimeout(()=> addHint('Шаг 2: Кликни на портал с номером 1️⃣', '#00ff88', W*0.5, H*0.18), 5000);
+    setTimeout(()=> addHint('Шаг 3: Робот побежит и загрузит грузовик! 🚛', '#00ff88', W*0.75, H*0.5), 7500);
+  }
+}
+
+let lastTrucksDone = 0;
+let lastCombo = 0;
+let tipTimer = 0;
+let warnTimeShown = false;
+let warnFlowShown = false;
 
 function lvl() { return LEVELS[S.level % LEVELS.length]; }
 
@@ -304,6 +385,11 @@ function assignRobot(robot, pi) {
   robot.portalIdx = pi;
   sfx('assign');
   addMsg(`${SKILLS[robot.skill].icon} → Портал ${pi+1}`, SKILLS[robot.skill].color);
+  // Комбо
+  S.combo++;
+  S.comboTimer = 3;
+  if(S.combo === 3) showAchievement('combo3');
+  if(S.combo >= 5) showAchievement('combo5');
   return true;
 }
 
@@ -321,6 +407,7 @@ function spawnBonus() {
 function collectBonus(bonus, robot) {
   sfx('bonus');
   addPart(bonus.x, bonus.y, bonus.color, 12);
+  showAchievement('bonusCollect');
   switch (bonus.type) {
     case 'time': S.time = Math.min(S.time + 10, lvl().time + 30); addMsg('+10 секунд!', '#44ccff'); break;
     case 'score': S.score += 75; addMsg('+75 очков!', '#ffcc00'); break;
@@ -348,7 +435,12 @@ function initLevel(idx) {
     S.cranes.push({ x:p.x, y:p.y });
   });
   for (let i = 0; i < 3; i++) spawnRobot();
+  lastTrucksDone = 0;
+  warnTimeShown = false;
+  warnFlowShown = false;
+  tipTimer = 8;
   updateHUD();
+  setTimeout(()=> showLevelWelcome(idx), 300);
 }
 
 function genFlow() {
@@ -379,7 +471,70 @@ function updateHUD() {
   });
 }
 
-// ═══════════════ ОТРИСОВКА ═══════════════
+// ═══════════════ ТУЛТИПЫ НАВЕДЕНИЯ ═══════════════
+function getHoverTarget(mx, my) {
+  const L = lvl();
+  // порталы
+  for(let i=0;i<L.portals.length;i++){
+    const pp=gp(L.portals[i].x,L.portals[i].y);
+    if(dist({x:mx,y:my},pp)<35){
+      const sk=L.portals[i].skills.map(s=>`${SKILLS[s].icon} ${SKILLS[s].name}`).join(', ');
+      return { type:'portal', idx:i, text:`Портал #${i+1}`, sub:`Навыки: ${sk}`, color:'#00e5ff' };
+    }
+  }
+  // роботы
+  for(const r of S.robots){
+    if(dist({x:mx,y:my},r)<r.r+5){
+      const sk=SKILLS[r.skill];
+      const status=r.assigned?'✅ В пути':(r.waiting?'⏳ Ждёт':'🟢 Свободен');
+      return { type:'robot', text:`${sk.icon} ${sk.name}`, sub:`Скорость: ${(r.speed*100).toFixed(0)}% | ${status}`, color:sk.color };
+    }
+  }
+  // грузовики
+  for(const t of S.trucks){
+    if(Math.abs(mx-t.x)<35 && Math.abs(my-t.y)<20){
+      const fill=Math.floor(t.load/t.cap*100);
+      const sk=t.skills.map(s=>SKILLS[s].icon).join('');
+      return { type:'truck', text:`🚛 Грузовик ${sk}`, sub:`Загрузка: ${fill}% | Вместимость: ${t.cap}`, color:t.loaded?'#44cc44':'#4488ff' };
+    }
+  }
+  // краны
+  for(const cr of S.cranes){
+    if(dist({x:mx,y:my},cr)<30){
+      return { type:'crane', text:'🏗 Кран', sub:'Перевозит роботов через потоки', color:'#aa8a3a' };
+    }
+  }
+  // бонусы
+  for(const b of S.bonuses){
+    if(dist({x:mx,y:my},b)<b.r+8){
+      const names={time:'⏱ +10 секунд',score:'💰 +75 очков',bridge:'🔧 +1 мостик',speed:'⚡ +скорость'};
+      return { type:'bonus', text:names[b.type]||'Бонус', sub:`Осталось: ${Math.ceil(b.life)}с`, color:b.color };
+    }
+  }
+  return null;
+}
+
+function drawTooltip() {
+  const ht = getHoverTarget(S.mouseX, S.mouseY);
+  if(!ht) return;
+  const tx = Math.min(S.mouseX + 15, W - 200);
+  const ty = Math.max(S.mouseY - 60, 10);
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,20,35,0.92)';
+  ctx.strokeStyle = ht.color;
+  ctx.lineWidth = 1.5;
+  const tw = 185, th = 48;
+  ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 8); ctx.fill(); ctx.stroke();
+  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = ht.color;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText(ht.text, tx+8, ty+6);
+  ctx.font = '10px monospace';
+  ctx.fillStyle = '#aabbcc';
+  ctx.fillText(ht.sub, tx+8, ty+26);
+  ctx.restore();
+}
+
 function drawBg() {
   const g = ctx.createLinearGradient(0,0,0,H);
   g.addColorStop(0,'#0d1a2d'); g.addColorStop(1,'#0a1520');
@@ -525,6 +680,25 @@ function drawMsgs() {
   });
 }
 
+function drawHints() {
+  S.hints.forEach(h => {
+    const a = Math.min(1, h.t / 0.5);
+    const fade = h.t < 0.5 ? h.t / 0.5 : 1;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.font = 'bold 13px monospace';
+    ctx.fillStyle = h.color;
+    ctx.textAlign = 'center';
+    ctx.shadowColor = h.color;
+    ctx.shadowBlur = 10;
+    // Стрелка-указатель
+    ctx.fillText(h.text, h.x, h.y);
+    ctx.shadowBlur = 0;
+    ctx.restore();
+    h.y += h.vy * (1/60);
+  });
+}
+
 function drawOverlay() {
   if(S.bridgeMode){
     ctx.save(); ctx.fillStyle='rgba(0,50,80,0.15)'; ctx.fillRect(0,0,W,H);
@@ -556,7 +730,9 @@ function draw() {
   S.robots.forEach(drawRobot);
   drawParticles();
   drawMsgs();
+  drawHints();
   drawOverlay();
+  drawTooltip();
   // HUD on canvas
   ctx.save();
   const tc = S.time<15?'#ff4444':(S.time<30?'#ffcc00':'#44cc44');
@@ -576,6 +752,35 @@ function update(dt) {
   // таймер потока
   S.flowTimer -= dt;
   if(S.flowTimer<=0 && S.flowQueue.length<10){ S.flowQueue.push(genFlow()); S.flowTimer=S.flowInt; }
+
+  // ═══ КОНТЕКСТНЫЕ ПОДСКАЗКИ ═══
+  tipTimer += dt;
+  if(tipTimer > 12){ tipTimer=0; addTip(); }
+
+  // Предупреждение: время
+  if(S.time < 20 && !warnTimeShown){ warnTimeShown=true; showAchievement('nearEnd'); sfx('warn'); }
+  if(S.time < 60 && S.time > 58) warnTimeShown = false;
+
+  // Предупреждение: поток заполняется
+  if(S.flowQueue.length > 6 && !warnFlowShown){ warnFlowShown=true; showAchievement('flowFlood'); }
+  if(S.flowQueue.length < 4) warnFlowShown = false;
+
+  // Грузовик почти полон
+  S.trucks.forEach(truck=>{
+    if(!truck.loaded){
+      const fill = truck.load / truck.cap;
+      if(fill > 0.7 && fill < 0.85 && !truck._almostHint){
+        truck._almostHint = true;
+        showAchievement('almostDone');
+      }
+    }
+  });
+
+  // Комбо-система
+  if(S.combo > 0){
+    S.comboTimer -= dt;
+    if(S.comboTimer <= 0) S.combo = 0;
+  }
 
   // бонусы
   if(Math.random()<dt*0.15) spawnBonus();
@@ -620,6 +825,7 @@ function update(dt) {
         for(let k=0;k<a.path.length-1;k++){
           for(let l=0;l<b.path.length-1;l++){
             if(lineHit(a.path[k],a.path[k+1],b.path[l],b.path[l+1])){
+              if(!a.waiting) showAchievement('robotWait');
               a.waiting=true; a.waitT=0.4;
               b.waiting=true; b.waitT=0.4;
             }
@@ -635,12 +841,17 @@ function update(dt) {
       truck.loaded=true;
       const pts=50*(S.level+1);
       S.score+=pts;
+      S.trucksDone++;
       addPart(truck.x,truck.y,'#44cc44',15);
       sfx('truck');
-      addMessage=`Готово! +${pts}`;
       addMsg(`🚛 +${pts} очков!`,'#44cc44');
+      // Достижения
+      if(S.trucksDone===1 && lastTrucksDone===0){ showAchievement('firstTruck'); lastTrucksDone=1; }
+      if(S.trucksDone===5 && lastTrucksDone<5){ showAchievement('fiveTrucks'); lastTrucksDone=5; }
+      if(S.trucksDone===10 && lastTrucksDone<10){ showAchievement('tenTrucks'); lastTrucksDone=10; }
       setTimeout(()=>{
         truck.load=0; truck.loaded=false;
+        truck._almostHint=false;
       },3000);
     }
   });
@@ -718,6 +929,13 @@ function showLeader() {
 }
 
 // ═══════════════ ВВОД ═══════════════
+canvas.addEventListener('mousemove', e => {
+  const rect=canvas.getBoundingClientRect();
+  S.mouseX=e.clientX-rect.left;
+  S.mouseY=e.clientY-rect.top;
+  canvas.style.cursor = getHoverTarget(S.mouseX,S.mouseY) ? 'pointer' : 'crosshair';
+});
+
 canvas.addEventListener('click', e => {
   if(!S.running||S.paused) return;
   ensureAudio();
@@ -728,7 +946,7 @@ canvas.addEventListener('click', e => {
     if(S.bridgeCount>0){
       S.bridges.push({x:mx,y:my}); S.bridgeCount--;
       addPart(mx,my,'#8a7a5a',10); sfx('bridge');
-      addMsg('🌉 Мостик!','#8a7a5a');
+      showAchievement('bridgeBuilt');
       if(S.bridgeCount<=0) S.bridgeMode=false;
       updateHUD();
     }
