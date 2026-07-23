@@ -404,15 +404,32 @@ function spawnBonus() {
   S.bonuses.push({ x, y, type, color: colors[type], r: 14, life: 12 });
 }
 
-function collectBonus(bonus, robot) {
+function collectBonus(bonus, robot, clicked) {
   sfx('bonus');
   addPart(bonus.x, bonus.y, bonus.color, 12);
   showAchievement('bonusCollect');
+  const mult = clicked ? 2 : 1;
   switch (bonus.type) {
-    case 'time': S.time = Math.min(S.time + 10, lvl().time + 30); addMsg('+10 секунд!', '#44ccff'); break;
-    case 'score': S.score += 75; addMsg('+75 очков!', '#ffcc00'); break;
-    case 'bridge': S.bridgeCount++; addMsg('+1 мостик!', '#8a7a5a'); break;
-    case 'speed': robot.speed *= 1.5; addMsg('⚡ Ускорение!', '#44ff88'); break;
+    case 'time':
+      const sec = 10 * mult;
+      S.time = Math.min(S.time + sec, lvl().time + 60);
+      addMsg(`+${sec} секунд!${clicked?' ⚡x2':''}`, '#44ccff');
+      break;
+    case 'score':
+      const pts = 75 * mult;
+      S.score += pts;
+      addMsg(`+${pts} очков!${clicked?' ⚡x2':''}`, '#ffcc00');
+      break;
+    case 'bridge':
+      S.bridgeCount += mult;
+      addMsg(`+${mult} мостик${mult>1?'а':''}!${clicked?' ⚡x2':''}`, '#8a7a5a');
+      break;
+    case 'speed':
+      const boost = clicked ? 2.5 : 1.5;
+      if(robot) robot.speed *= boost;
+      else S.robots.forEach(r=>{ if(!r.assigned) r.speed *= boost; });
+      addMsg(`⚡ Скорость x${boost.toFixed(1)}!${clicked?' ⚡x2':''}`, '#44ff88');
+      break;
   }
   S.bonusCount++;
 }
@@ -809,7 +826,7 @@ function update(dt) {
         if(ci&&S.trucks[ci.t]) S.trucks[ci.t].load+=SKILLS[robot.skill].load;
         S.robots=S.robots.filter(r=>r.id!==robot.id);
         // проверяем бонусы
-        S.bonuses.forEach(b=>{ if(dist(robot,b)<30) collectBonus(b,robot); });
+        S.bonuses.forEach(b=>{ if(dist(robot,b)<30) collectBonus(b,robot,false); });
       }
     } else {
       robot.x+=dx/d*spd*dt; robot.y+=dy/d*spd*dt;
@@ -953,10 +970,10 @@ canvas.addEventListener('click', e => {
     return;
   }
 
-  // бонус
+  // бонус (клик = x2 эффект)
   for(const b of S.bonuses){
     if(dist({x:mx,y:my},b)<b.r+8){
-      collectBonus(b);
+      collectBonus(b, null, true);
       S.bonuses=S.bonuses.filter(bb=>bb!==b);
       return;
     }
