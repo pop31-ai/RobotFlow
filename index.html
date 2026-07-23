@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>RobotFlow — Логистика Роботов</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;color:#fff;font-family:'Segoe UI',Tahoma,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100vh}
+#game-container{flex:1;display:flex;flex-direction:column;align-items:center;position:relative}
+canvas{display:block;border:2px solid #1a3a5a;border-radius:8px;margin:4px auto;cursor:pointer;image-rendering:auto}
+#top-bar{width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 16px;background:#0d1525;border-bottom:1px solid #1a3a5a}
+#top-bar h1{font-size:18px;color:#00e5ff;text-shadow:0 0 10px rgba(0,229,255,.4)}
+.stat{font-size:13px;color:#aaa}
+.stat b{color:#00e5ff}
+#bottom-bar{width:100%;padding:6px 12px;background:#0d1525;border-top:1px solid #1a3a5a;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#flow-queue{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+.flow-item{padding:4px 10px;border-radius:14px;font-size:12px;font-weight:600;border:2px solid;display:flex;align-items:center;gap:4px;white-space:nowrap;animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.7}}
+#bridge-panel{display:flex;gap:6px;align-items:center}
+#bridge-panel button{padding:4px 10px;border:1px solid #4a6a8a;background:#1a2a3a;color:#8af;border-radius:8px;cursor:pointer;font-size:12px}
+#bridge-panel button:hover{background:#2a3a5a}
+#bridge-panel button.active{background:#00e5ff;color:#000;border-color:#00e5ff}
+#message{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;font-weight:bold;color:#00e5ff;text-shadow:0 0 30px rgba(0,229,255,.8);pointer-events:none;opacity:0;transition:opacity .5s}
+#start-screen{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(10,10,26,.95);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100}
+#start-screen h1{font-size:52px;color:#00e5ff;text-shadow:0 0 40px rgba(0,229,255,.6);margin-bottom:10px}
+#start-screen p{font-size:16px;color:#8899aa;margin-bottom:30px;text-align:center;max-width:500px;line-height:1.6}
+#start-screen button{padding:16px 48px;font-size:20px;background:linear-gradient(135deg,#004466,#0088aa);color:#fff;border:2px solid #00e5ff;border-radius:12px;cursor:pointer;transition:all .3s}
+#start-screen button:hover{background:linear-gradient(135deg,#006688,#00aaee);transform:scale(1.05)}
+.skill-legend{display:flex;gap:8px;flex-wrap:wrap}
+.skill-tag{font-size:10px;padding:2px 6px;border-radius:8px;font-weight:600}
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="top-bar">
+    <h1>⚙ RobotFlow</h1>
+    <div class="stat">Уровень: <b id="level-num">1</b></div>
+    <div class="stat">Очки: <b id="score-num">0</b></div>
+    <div class="stat">Время: <b id="time-num">90</b>с</div>
+  </div>
+  <canvas id="game"></canvas>
+  <div id="bottom-bar">
+    <div style="font-size:12px;color:#667;font-weight:600">ПОТОК:</div>
+    <div id="flow-queue"></div>
+    <div id="bridge-panel">
+      <span style="font-size:12px;color:#667">Мостики:</span>
+      <button id="bridge-btn" onclick="toggleBridgeMode()">🔧 Строить</button>
+      <span id="bridge-count" style="font-size:12px;color:#8af">×3</span>
+    </div>
+  </div>
+  <div id="message"></div>
+  <div id="start-screen">
+    <h1>⚙ RobotFlow</h1>
+    <p>Управляй роботами на конвейерной линии!<br>
+    Кликни на робота, затем на портал — робот побежит разгружать груз.<br>
+    Учитывай навыки роботов и пересечения потоков!<br>
+    Используй мостики и краны для обхода коллизий.</p>
+    <div class="skill-legend" style="margin-bottom:20px">
+      <span class="skill-tag" style="background:#ff4444;color:#fff">🔴 Тяжёлый</span>
+      <span class="skill-tag" style="background:#4488ff;color:#fff">🔵 Точный</span>
+      <span class="skill-tag" style="background:#44cc44;color:#fff">🟢 Быстрый</span>
+      <span class="skill-tag" style="background:#ffcc00;color:#000">🟡 Универсальный</span>
+    </div>
+    <button onclick="startGame()">▶ НАЧАТЬ ИГРУ</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const W = Math.min(1200, window.innerWidth - 20);
+const H = Math.min(680, window.innerHeight - 110);
+canvas.width = W;
+canvas.height = H;
+
+let state = {
+  level: 0, score: 0, time: 90, running: false,
+  robots: [], portals: [], trucks: [], conveyors: [], bridges: [], cranes: [],
+  flowQueue: [], flowTimer: 0, flowInterval: 4,
+  selectedRobot: null, messages: [], particles: [],
+  gridW: 0, gridH: 0, cellSize: 40,
+  bridgeMode: false, bridgeCount: 3
+};
+
+const SKILLS = {
+  heavy:    { name: 'Тяжёлый', color: '#ff4444', icon: '🔧', speed: 0.7, load: 3 },
+  precise:  { name: 'Точный',  color: '#4488ff', icon: '🎯', speed: 0.9, load: 2 },
+  fast:     { name: 'Быстрый', color: '#44cc44', icon: '⚡', speed: 1.4, load: 1 },
+  universal:{ name: 'Унив.',   color: '#ffcc00', icon: '★', speed: 1.0, load: 2 }
+};
+
+const LEVELS = [
+  {
+    name: 'Знакомство', time: 90, flowInt: 5, trucks: 3, bridges: 3,
+    portals: [
+      { x: 0.5, y: 0.18, skills: ['heavy','universal'] },
+      { x: 0.5, y: 0.75, skills: ['fast','universal'] }
+    ],
+    trucks: [
+      { dockX: 0.88, dockY: 0.18, skills: ['heavy'], cap: 5 },
+      { dockX: 0.88, dockY: 0.75, skills: ['fast'], cap: 5 }
+    ],
+    conveyors: [
+      { portalIdx: 0, truckIdx: 0 },
+      { portalIdx: 1, truckIdx: 1 }
+    ],
+    spawnArea: { x: 0.08, y: 0.35, w: 0.12, h: 0.3 },
+    cranes: []
+  },
+  {
+    name: 'Перекрёсток', time: 100, flowInt: 4, trucks: 5, bridges: 3,
+    portals: [
+      { x: 0.3, y: 0.15, skills: ['heavy','universal'] },
+      { x: 0.7, y: 0.15, skills: ['precise','universal'] },
+      { x: 0.5, y: 0.8,  skills: ['fast','universal'] }
+    ],
+    trucks: [
+      { dockX: 0.88, dockY: 0.15, skills: ['heavy'], cap: 6 },
+      { dockX: 0.88, dockY: 0.5,  skills: ['precise'], cap: 6 },
+      { dockX: 0.88, dockY: 0.8,  skills: ['fast'], cap: 6 }
+    ],
+    conveyors: [
+      { portalIdx: 0, truckIdx: 0 },
+      { portalIdx: 1, truckIdx: 1 },
+      { portalIdx: 2, truckIdx: 2 }
+    ],
+    spawnArea: { x: 0.05, y: 0.3, w: 0.12, h: 0.4 },
+    cranes: [{ x: 0.5, y: 0.45 }]
+  },
+  {
+    name: 'Заводской Хаос', time: 110, flowInt: 3.5, trucks: 6, bridges: 4,
+    portals: [
+      { x: 0.25, y: 0.12, skills: ['heavy','universal'] },
+      { x: 0.5,  y: 0.12, skills: ['precise','universal'] },
+      { x: 0.75, y: 0.12, skills: ['fast','universal'] },
+      { x: 0.5,  y: 0.82, skills: ['heavy','precise','fast','universal'] }
+    ],
+    trucks: [
+      { dockX: 0.88, dockY: 0.12, skills: ['heavy'], cap: 7 },
+      { dockX: 0.88, dockY: 0.4,  skills: ['precise'], cap: 7 },
+      { dockX: 0.88, dockY: 0.7,  skills: ['fast'], cap: 7 },
+      { dockX: 0.12, dockY: 0.82, skills: ['heavy','precise'], cap: 7 }
+    ],
+    conveyors: [
+      { portalIdx: 0, truckIdx: 0 },
+      { portalIdx: 1, truckIdx: 1 },
+      { portalIdx: 2, truckIdx: 2 },
+      { portalIdx: 3, truckIdx: 3 }
+    ],
+    spawnArea: { x: 0.05, y: 0.35, w: 0.12, h: 0.3 },
+    cranes: [
+      { x: 0.35, y: 0.45 },
+      { x: 0.65, y: 0.45 }
+    ]
+  },
+  {
+    name: 'Мега-Логистика', time: 120, flowInt: 3, trucks: 7, bridges: 5,
+    portals: [
+      { x: 0.2,  y: 0.1,  skills: ['heavy','universal'] },
+      { x: 0.45, y: 0.1,  skills: ['precise','universal'] },
+      { x: 0.7,  y: 0.1,  skills: ['fast','universal'] },
+      { x: 0.3,  y: 0.85, skills: ['heavy','precise'] },
+      { x: 0.7,  y: 0.85, skills: ['fast','precise'] }
+    ],
+    trucks: [
+      { dockX: 0.88, dockY: 0.1,  skills: ['heavy'], cap: 8 },
+      { dockX: 0.88, dockY: 0.35, skills: ['precise'], cap: 8 },
+      { dockX: 0.88, dockY: 0.6,  skills: ['fast'], cap: 8 },
+      { dockX: 0.12, dockY: 0.85, skills: ['heavy','precise'], cap: 8 },
+      { dockX: 0.5,  dockY: 0.85, skills: ['fast','heavy'], cap: 8 }
+    ],
+    conveyors: [
+      { portalIdx: 0, truckIdx: 0 },
+      { portalIdx: 1, truckIdx: 1 },
+      { portalIdx: 2, truckIdx: 2 },
+      { portalIdx: 3, truckIdx: 3 },
+      { portalIdx: 4, truckIdx: 4 }
+    ],
+    spawnArea: { x: 0.05, y: 0.3, w: 0.12, h: 0.4 },
+    cranes: [
+      { x: 0.3, y: 0.4 },
+      { x: 0.7, y: 0.4 },
+      { x: 0.5, y: 0.6 }
+    ]
+  },
+  {
+    name: 'Робо-Мегаполис', time: 130, flowInt: 2.5, trucks: 8, bridges: 6,
+    portals: [
+      { x: 0.18, y: 0.08, skills: ['heavy'] },
+      { x: 0.42, y: 0.08, skills: ['precise'] },
+      { x: 0.66, y: 0.08, skills: ['fast'] },
+      { x: 0.88, y: 0.45, skills: ['universal'] },
+      { x: 0.18, y: 0.88, skills: ['heavy','precise'] },
+      { x: 0.66, y: 0.88, skills: ['fast','universal'] }
+    ],
+    trucks: [
+      { dockX: 0.88, dockY: 0.08, skills: ['heavy'], cap: 9 },
+      { dockX: 0.88, dockY: 0.25, skills: ['precise'], cap: 9 },
+      { dockX: 0.88, dockY: 0.65, skills: ['fast'], cap: 9 },
+      { dockX: 0.5,  dockY: 0.88, skills: ['universal'], cap: 9 },
+      { dockX: 0.12, dockY: 0.45, skills: ['heavy','fast'], cap: 9 }
+    ],
+    conveyors: [
+      { portalIdx: 0, truckIdx: 0 },
+      { portalIdx: 1, truckIdx: 1 },
+      { portalIdx: 2, truckIdx: 2 },
+      { portalIdx: 3, truckIdx: 3 },
+      { portalIdx: 4, truckIdx: 4 },
+      { portalIdx: 5, truckIdx: 3 }
+    ],
+    spawnArea: { x: 0.04, y: 0.25, w: 0.1, h: 0.5 },
+    cranes: [
+      { x: 0.3, y: 0.35 },
+      { x: 0.7, y: 0.35 },
+      { x: 0.5, y: 0.55 }
+    ]
+  }
+];
+
+function getLevel() { return LEVELS[state.level % LEVELS.length]; }
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function rnd(a, b) { return a + Math.random() * (b - a); }
+
+function gridPos(relX, relY) {
+  return { x: relX * W, y: relY * H };
+}
+
+function lineIntersect(p1, p2, p3, p4) {
+  const d = (p1.x-p2.x)*(p3.y-p4.y) - (p1.y-p2.y)*(p3.x-p4.x);
+  if (Math.abs(d) < 0.001) return false;
+  const t = ((p1.x-p3.x)*(p3.y-p4.y) - (p1.y-p3.y)*(p3.x-p4.x)) / d;
+  const u = -((p1.x-p2.x)*(p1.y-p3.y) - (p1.y-p2.y)*(p1.x-p3.x)) / d;
+  return t > 0.05 && t < 0.95 && u > 0.05 && u < 0.95;
+}
+
+function hasIntersection(robots) {
+  for (let i = 0; i < robots.length; i++) {
+    for (let j = i + 1; j < robots.length; j++) {
+      const a = robots[i], b = robots[j];
+      if (a.path && b.path && a.path.length > 1 && b.path.length > 1) {
+        for (let k = 0; k < a.path.length - 1; k++) {
+          for (let l = 0; l < b.path.length - 1; l++) {
+            if (lineIntersect(a.path[k], a.path[k+1], b.path[l], b.path[l+1])) {
+              return [a, b];
+            }
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function spawnRobot(skill) {
+  const sa = getLevel().spawnArea;
+  const types = Object.keys(SKILLS);
+  const sk = skill || types[Math.floor(Math.random() * types.length)];
+  const r = 14;
+  const attempts = 20;
+  let px, py;
+  for (let i = 0; i < attempts; i++) {
+    px = rnd(sa.x * W + r, (sa.x + sa.w) * W - r);
+    py = rnd(sa.y * H + r, (sa.y + sa.h) * H - r);
+    let ok = true;
+    for (const other of state.robots) {
+      if (dist({x: px, y: py}, other) < r * 2.2) { ok = false; break; }
+    }
+    if (ok) break;
+  }
+  const robot = {
+    id: Date.now() + Math.random(),
+    x: px, y: py, r, skill: sk,
+    path: null, pathIdx: 0, pathSpeed: SKILLS[sk].speed,
+    assigned: false, selected: false,
+    onConveyor: false, waitTimer: 0,
+    vx: 0, vy: 0
+  };
+  state.robots.push(robot);
+  return robot;
+}
+
+function buildPath(robot, portal) {
+  const p = gridPos(portal.x, portal.y);
+  const waypoints = [];
+  let cx = robot.x, cy = robot.y;
+  const dx = p.x - cx, dy = p.y - cy;
+  const steps = Math.max(3, Math.ceil(Math.hypot(dx, dy) / 80));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    waypoints.push({ x: cx + dx * t, y: cy + dy * t });
+  }
+  return waypoints;
+}
+
+function assignRobot(robot, portalIdx) {
+  const lvl = getLevel();
+  const portal = lvl.portals[portalIdx];
+  if (!portal) return false;
+  if (!portal.skills.includes(robot.skill)) return false;
+  robot.assigned = true;
+  robot.selected = false;
+  robot.path = buildPath(robot, portal);
+  robot.pathIdx = 0;
+  robot.portalIdx = portalIdx;
+  addMessage(`${SKILLS[robot.skill].icon} → Портал ${portalIdx + 1}`, SKILLS[robot.skill].color);
+  return true;
+}
+
+function addMessage(text, color) {
+  state.messages.push({ text, color: color || '#00e5ff', time: 2.5, y: H / 2 });
+}
+
+function addParticle(x, y, color) {
+  for (let i = 0; i < 8; i++) {
+    state.particles.push({
+      x, y, vx: rnd(-60, 60), vy: rnd(-60, 60),
+      life: rnd(0.3, 0.8), color, r: rnd(1.5, 3.5)
+    });
+  }
+}
+
+function initLevel(idx) {
+  state.level = idx;
+  state.robots = [];
+  state.trucks = [];
+  state.conveyors = [];
+  state.cranes = [];
+  state.bridges = [];
+  state.selectedRobot = null;
+  state.messages = [];
+  state.particles = [];
+  state.time = getLevel().time;
+  state.flowTimer = 0;
+  state.flowInterval = getLevel().flowInt;
+  state.bridgeCount = getLevel().bridges;
+  state.bridgeMode = false;
+
+  const lvl = getLevel();
+
+  lvl.trucks.forEach(t => {
+    const pos = gridPos(t.dockX, t.dockY);
+    state.trucks.push({
+      x: pos.x, y: pos.y, skills: t.skills,
+      cap: t.cap, load: 0, loaded: false,
+      loadProgress: 0
+    });
+  });
+
+  lvl.conveyors.forEach(c => {
+    const pp = gridPos(lvl.portals[c.portalIdx].x, lvl.portals[c.portalIdx].y);
+    const tp = gridPos(lvl.trucks[c.truckIdx].dockX, lvl.truckDockY || lvl.trucks[c.truckIdx].dockY);
+    const truck = state.trucks[c.truckIdx];
+    state.conveyors.push({
+      portal: c.portalIdx, truck: c.truckIdx,
+      x1: pp.x, y1: pp.y,
+      x2: truck.x, y2: truck.y
+    });
+  });
+
+  lvl.cranes.forEach(cr => {
+    const pos = gridPos(cr.x, cr.y);
+    state.cranes.push({ x: pos.x, y: pos.y, active: false });
+  });
+
+  for (let i = 0; i < 3; i++) spawnRobot();
+
+  document.getElementById('level-num').textContent = idx + 1;
+  updateUI();
+}
+
+function generateFlowItem() {
+  const lvl = getLevel();
+  const types = Object.keys(SKILLS);
+  const sk = types[Math.floor(Math.random() * types.length)];
+  const portalIdx = Math.floor(Math.random() * lvl.portals.length);
+  return { skill: sk, portalIdx, time: lvl.time };
+}
+
+function updateUI() {
+  document.getElementById('score-num').textContent = state.score;
+  document.getElementById('time-num').textContent = Math.max(0, Math.ceil(state.time));
+  const queue = document.getElementById('flow-queue');
+  queue.innerHTML = '';
+  state.flowQueue.slice(0, 8).forEach(item => {
+    const sk = SKILLS[item.skill];
+    const div = document.createElement('div');
+    div.className = 'flow-item';
+    div.style.borderColor = sk.color;
+    div.style.color = sk.color;
+    div.style.background = sk.color + '15';
+    div.innerHTML = `${sk.icon} ${sk.name} → П${item.portalIdx + 1}`;
+    queue.appendChild(div);
+  });
+  document.getElementById('bridge-count').textContent = '×' + state.bridgeCount;
+  document.getElementById('bridge-btn').className = state.bridgeMode ? 'active' : '';
+}
+
+function drawBackground() {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#0d1a2d');
+  grad.addColorStop(1, '#0a1520');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = '#111e30';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  const lvl = getLevel();
+  ctx.font = 'bold 11px monospace';
+  ctx.fillStyle = '#1a2a3a';
+  ctx.textAlign = 'center';
+  ctx.fillText(lvl.name.toUpperCase(), W / 2, H - 8);
+}
+
+function drawConveyor(x1, y1, x2, y2) {
+  ctx.save();
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  const angle = Math.atan2(dy, dx);
+  ctx.translate(x1, y1);
+  ctx.rotate(angle);
+
+  ctx.fillStyle = '#1a1a2a';
+  ctx.fillRect(0, -8, len, 16);
+  ctx.strokeStyle = '#3a4a5a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0, -8, len, 16);
+
+  const t = (Date.now() / 300) % 1;
+  ctx.fillStyle = '#2a3a4a';
+  for (let i = -1; i < len / 12 + 2; i++) {
+    const bx = ((i * 12 + t * 12) % (len + 12)) - 6;
+    if (bx >= -6 && bx <= len + 6) {
+      ctx.fillRect(bx, -6, 6, 12);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawPortal(portal, idx) {
+  const p = gridPos(portal.x, portal.y);
+  const t = Date.now() / 1000;
+  const pulse = Math.sin(t * 2 + idx) * 3;
+
+  ctx.save();
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur = 15 + pulse;
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 28 + pulse, 0, Math.PI * 2);
+  ctx.fillStyle = '#0a2a4a';
+  ctx.fill();
+  ctx.strokeStyle = '#00e5ff';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
+  ctx.strokeStyle = '#00557a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.font = 'bold 16px monospace';
+  ctx.fillStyle = '#00e5ff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(idx + 1, p.x, p.y);
+
+  ctx.font = '9px monospace';
+  ctx.fillStyle = '#667';
+  const skNames = portal.skills.map(s => SKILLS[s].icon).join('');
+  ctx.fillText(skNames, p.x, p.y + 38);
+
+  ctx.restore();
+}
+
+function drawTruck(truck, idx) {
+  ctx.save();
+  const x = truck.x, y = truck.y;
+
+  ctx.fillStyle = '#2a2a3a';
+  ctx.strokeStyle = '#4a5a6a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x - 30, y - 16, 60, 32, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  const fill = truck.load / truck.cap;
+  if (fill > 0) {
+    const fw = 54 * fill;
+    ctx.fillStyle = truck.loaded ? '#44cc44' : '#4488ff';
+    ctx.globalAlpha = 0.3;
+    ctx.fillRect(x - 27 + (54 - fw), y - 12, fw, 24);
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.font = '9px monospace';
+  ctx.fillStyle = '#aab';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`🚛 ${Math.floor(fill * 100)}%`, x, y);
+
+  ctx.font = '8px monospace';
+  ctx.fillStyle = '#556';
+  const skNames = truck.skills.map(s => SKILLS[s].icon).join('');
+  ctx.fillText(skNames, x, y + 24);
+
+  ctx.restore();
+}
+
+function drawRobot(robot) {
+  ctx.save();
+  const x = robot.x, y = robot.y;
+  const sk = SKILLS[robot.skill];
+
+  if (robot.selected) {
+    ctx.shadowColor = '#00ff88';
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.arc(x, y, robot.r + 6, 0, Math.PI * 2);
+    ctx.strokeStyle = '#00ff88';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  ctx.beginPath();
+  ctx.arc(x, y, robot.r, 0, Math.PI * 2);
+  const bodyGrad = ctx.createRadialGradient(x - 3, y - 3, 2, x, y, robot.r);
+  bodyGrad.addColorStop(0, '#3a4a5a');
+  bodyGrad.addColorStop(1, '#1a2a3a');
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = sk.color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x, y, robot.r - 5, 0, Math.PI * 2);
+  ctx.fillStyle = sk.color + '25';
+  ctx.fill();
+
+  ctx.fillStyle = robot.assigned ? sk.color : (robot.selected ? '#00ff88' : '#aabbcc');
+  ctx.beginPath();
+  ctx.arc(x - 4, y - 2, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 4, y - 2, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = sk.color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x - 2, y + 4);
+  ctx.lineTo(x + 2, y + 4);
+  ctx.stroke();
+
+  ctx.font = '7px monospace';
+  ctx.fillStyle = sk.color;
+  ctx.textAlign = 'center';
+  ctx.fillText(sk.icon, x, y - robot.r - 4);
+
+  ctx.restore();
+}
+
+function drawCrane(crane) {
+  ctx.save();
+  const x = crane.x, y = crane.y;
+  const t = Date.now() / 1000;
+
+  ctx.strokeStyle = '#8a6a2a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x - 25, y + 10);
+  ctx.lineTo(x - 20, y - 15);
+  ctx.lineTo(x + 20, y - 15);
+  ctx.lineTo(x + 25, y + 10);
+  ctx.stroke();
+
+  ctx.fillStyle = '#5a4a1a';
+  ctx.fillRect(x - 22, y - 18, 44, 6);
+
+  const hookX = x + Math.sin(t * 0.8) * 12;
+  ctx.strokeStyle = '#aa8a3a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(hookX, y - 12);
+  ctx.lineTo(hookX, y + 5);
+  ctx.stroke();
+
+  ctx.fillStyle = '#aa8a3a';
+  ctx.beginPath();
+  ctx.moveTo(hookX - 4, y + 5);
+  ctx.lineTo(hookX + 4, y + 5);
+  ctx.lineTo(hookX + 2, y + 10);
+  ctx.lineTo(hookX - 2, y + 10);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.font = '8px monospace';
+  ctx.fillStyle = '#aa8a3a';
+  ctx.textAlign = 'center';
+  ctx.fillText('КРАН', x, y + 22);
+
+  ctx.restore();
+}
+
+function drawBridge(bridge) {
+  ctx.save();
+  const x = bridge.x, y = bridge.y;
+
+  ctx.fillStyle = '#3a2a1a';
+  ctx.fillRect(x - 30, y - 4, 60, 8);
+  ctx.strokeStyle = '#8a7a5a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x - 30, y - 4, 60, 8);
+
+  ctx.fillStyle = '#5a4a3a';
+  for (let i = -25; i < 25; i += 10) {
+    ctx.fillRect(x + i, y - 3, 5, 6);
+  }
+
+  ctx.font = '8px monospace';
+  ctx.fillStyle = '#8a7a5a';
+  ctx.textAlign = 'center';
+  ctx.fillText('🌉', x, y - 10);
+
+  ctx.restore();
+}
+
+function drawParticles() {
+  state.particles.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = p.life;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+}
+
+function drawMessages() {
+  state.messages.forEach(msg => {
+    const alpha = Math.min(1, msg.time);
+    const scale = 1 + (1 - alpha) * 0.5;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = `bold ${28 * scale}px monospace`;
+    ctx.fillStyle = msg.color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = msg.color;
+    ctx.shadowBlur = 15;
+    ctx.fillText(msg.text, W / 2, msg.y);
+    ctx.shadowBlur = 0;
+    ctx.restore();
+    msg.y -= 15;
+  });
+}
+
+function drawHUD() {
+  const lvl = getLevel();
+  ctx.save();
+  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = '#00e5ff';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Ур. ${state.level + 1}: ${lvl.name}`, 12, 18);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`Очки: ${state.score}`, W - 12, 18);
+
+  const timerColor = state.time < 15 ? '#ff4444' : (state.time < 30 ? '#ffcc00' : '#44cc44');
+  ctx.fillStyle = timerColor;
+  ctx.textAlign = 'center';
+  ctx.fillText(`⏱ ${Math.ceil(state.time)}с`, W / 2, 18);
+
+  ctx.font = '10px monospace';
+  ctx.fillStyle = '#556';
+  ctx.textAlign = 'left';
+  ctx.fillText('Кликни робота → кликни портал', 12, H - 8);
+
+  ctx.restore();
+}
+
+function update(dt) {
+  if (!state.running) return;
+
+  state.time -= dt;
+  if (state.time <= 0) {
+    endLevel();
+    return;
+  }
+
+  state.flowTimer -= dt;
+  if (state.flowTimer <= 0 && state.flowQueue.length < 10) {
+    state.flowQueue.push(generateFlowItem());
+    state.flowTimer = state.flowInterval;
+  }
+
+  const lvl = getLevel();
+  state.robots.forEach(robot => {
+    if (robot.onConveyor) {
+      robot.waitTimer -= dt;
+      if (robot.waitTimer <= 0) {
+        robot.onConveyor = false;
+      }
+      return;
+    }
+
+    if (robot.path && robot.pathIdx < robot.path.length) {
+      const target = robot.path[robot.pathIdx];
+      const dx = target.x - robot.x;
+      const dy = target.y - robot.y;
+      const dist = Math.hypot(dx, dy);
+      const speed = 80 * robot.pathSpeed;
+
+      if (dist < speed * dt) {
+        robot.x = target.x;
+        robot.y = target.y;
+        robot.pathIdx++;
+        if (robot.pathIdx >= robot.path.length) {
+          robot.path = null;
+          robot.pathIdx = 0;
+          const portal = lvl.portals[robot.portalIdx];
+          const pp = gridPos(portal.x, portal.y);
+          robot.x = pp.x;
+          robot.y = pp.y;
+          addParticle(robot.x, robot.y, SKILLS[robot.skill].color);
+
+          const truckIdx = lvl.conveyors.find(c => c.portalIdx === robot.portalIdx)?.truckIdx;
+          if (truckIdx !== undefined && state.trucks[truckIdx]) {
+            state.trucks[truckIdx].load += SKILLS[robot.skill].load;
+          }
+
+          state.robots = state.robots.filter(r => r.id !== robot.id);
+        }
+      } else {
+        robot.x += (dx / dist) * speed * dt;
+        robot.y += (dy / dist) * speed * dt;
+      }
+    }
+  });
+
+  const pair = hasIntersection(state.robots.filter(r => r.path));
+  if (pair) {
+    pair.forEach(r => {
+      if (r.path && r.pathIdx < r.path.length) {
+        r.waitTimer = 0.3;
+        r.onConveyor = true;
+      }
+    });
+  }
+
+  state.trucks.forEach(truck => {
+    if (!truck.loaded) {
+      truck.loadProgress = Math.min(truck.load / truck.cap, 1);
+      if (truck.load >= truck.cap) {
+        truck.loaded = true;
+        state.score += 50 * (state.level + 1);
+        addParticle(truck.x, truck.y, '#44cc44');
+        addMessage('🚛 Готово! +' + (50 * (state.level + 1)) + ' очков', '#44cc44');
+        setTimeout(() => {
+          const lvl = getLevel();
+          const baseTruck = lvl.trucks[state.trucks.indexOf(truck)];
+          if (baseTruck) {
+            truck.load = 0;
+            truck.loaded = false;
+            truck.loadProgress = 0;
+          }
+        }, 3000);
+      }
+    }
+  });
+
+  state.particles.forEach(p => {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.life -= dt;
+  });
+  state.particles = state.particles.filter(p => p.life > 0);
+
+  state.messages.forEach(m => m.time -= dt);
+  state.messages = state.messages.filter(m => m.time > 0);
+}
+
+function draw() {
+  drawBackground();
+
+  const lvl = getLevel();
+  lvl.conveyors.forEach(c => {
+    const truck = state.trucks[c.truckIdx];
+    if (truck) drawConveyor(gridPos(lvl.portals[c.portalIdx].x, lvl.portals[c.portalIdx].y).x, gridPos(lvl.portals[c.portalIdx].x, lvl.portals[c.portalIdx].y).y, truck.x, truck.y);
+  });
+
+  state.bridges.forEach(b => drawBridge(b));
+
+  state.cranes.forEach(cr => drawCrane(cr));
+
+  state.trucks.forEach((t, i) => drawTruck(t, i));
+
+  lvl.portals.forEach((p, i) => drawPortal(p, i));
+
+  state.robots.forEach(r => drawRobot(r));
+
+  drawParticles();
+  drawMessages();
+  drawHUD();
+
+  if (state.bridgeMode) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,50,80,0.15)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.font = 'bold 14px monospace';
+    ctx.fillStyle = '#00e5ff';
+    ctx.textAlign = 'center';
+    ctx.fillText('Кликни чтобы поставить мостик', W / 2, 35);
+    ctx.font = '11px monospace';
+    ctx.fillStyle = '#556';
+    ctx.fillText('(Ещё раз на кнопку — отмена)', W / 2, 52);
+    ctx.restore();
+  }
+}
+
+function gameLoop(ts) {
+  const dt = Math.min((ts - (gameLoop.lastTs || ts)) / 1000, 0.05);
+  gameLoop.lastTs = ts;
+  update(dt);
+  draw();
+  updateUI();
+  requestAnimationFrame(gameLoop);
+}
+
+function endLevel() {
+  state.running = false;
+  const completedTrucks = state.trucks.filter(t => t.loaded).length;
+  const bonus = completedTrucks * 100 * (state.level + 1);
+  state.score += bonus;
+
+  const nextLevel = state.level + 1;
+  const msg = nextLevel < LEVELS.length
+    ? `Уровень ${state.level + 1} пройден! +${bonus} бонус`
+    : `Все уровни пройдены! Итого: ${state.score} очков`;
+  addMessage(msg, '#00e5ff');
+
+  setTimeout(() => {
+    if (nextLevel < LEVELS.length) {
+      initLevel(nextLevel);
+      state.running = true;
+    } else {
+      document.getElementById('start-screen').style.display = 'flex';
+      document.querySelector('#start-screen h1').textContent = `🏆 ${state.score} очков!`;
+      document.querySelector('#start-screen p').innerHTML = 'Ты прошёл все уровни!<br>Начать заново?';
+    }
+  }, 3000);
+}
+
+function startGame() {
+  document.getElementById('start-screen').style.display = 'none';
+  state.score = 0;
+  state.running = true;
+  initLevel(0);
+}
+
+function toggleBridgeMode() {
+  state.bridgeMode = !state.bridgeMode;
+  updateUI();
+}
+
+canvas.addEventListener('click', (e) => {
+  if (!state.running) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+
+  if (state.bridgeMode) {
+    if (state.bridgeCount > 0) {
+      state.bridges.push({ x: mx, y: my });
+      state.bridgeCount--;
+      addParticle(mx, my, '#8a7a5a');
+      addMessage('🌉 Мостик построен!', '#8a7a5a');
+      if (state.bridgeCount <= 0) {
+        state.bridgeMode = false;
+      }
+      updateUI();
+    }
+    return;
+  }
+
+  let clicked = false;
+
+  for (const robot of state.robots) {
+    if (!robot.assigned && dist({ x: mx, y: my }, robot) < robot.r + 5) {
+      state.robots.forEach(r => r.selected = false);
+      robot.selected = true;
+      state.selectedRobot = robot;
+      clicked = true;
+      break;
+    }
+  }
+
+  if (!clicked && state.selectedRobot) {
+    const lvl = getLevel();
+    for (let i = 0; i < lvl.portals.length; i++) {
+      const pp = gridPos(lvl.portals[i].x, lvl.portals[i].y);
+      if (dist({ x: mx, y: my }, pp) < 35) {
+        if (assignRobot(state.selectedRobot, i)) {
+          state.selectedRobot = null;
+          clicked = true;
+          break;
+        } else {
+          addMessage('❌ Навыки не подходят!', '#ff4444');
+          state.selectedRobot.selected = false;
+          state.selectedRobot = null;
+        }
+        break;
+      }
+    }
+  }
+
+  if (!clicked) {
+    state.robots.forEach(r => r.selected = false);
+    state.selectedRobot = null;
+  }
+});
+
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  state.robots.forEach(r => r.selected = false);
+  state.selectedRobot = null;
+  state.bridgeMode = false;
+  updateUI();
+});
+
+window.addEventListener('resize', () => {
+  const nw = Math.min(1200, window.innerWidth - 20);
+  const nh = Math.min(680, window.innerHeight - 110);
+  canvas.width = nw;
+  canvas.height = nh;
+});
+
+state.running = false;
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
