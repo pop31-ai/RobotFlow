@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>ФАБРИКА! Сборочная линия</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;color:#fff;font-family:'Segoe UI',Tahoma,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100vh;user-select:none}
+#game-container{flex:1;display:flex;flex-direction:column;position:relative}
+canvas{display:block;border:2px solid #1a3a5a;border-radius:8px;margin:4px auto;cursor:crosshair}
+#top-bar{width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 16px;background:#0d1525;border-bottom:1px solid #1a3a5a;flex-wrap:wrap;gap:4px}
+#top-bar h1{font-size:18px;color:#00e5ff;text-shadow:0 0 10px rgba(0,229,255,.4)}
+.stat{font-size:13px;color:#aaa}.stat b{color:#00e5ff}
+.stat .lives{letter-spacing:2px}
+#bottom-bar{width:100%;padding:6px 12px;background:#0d1525;border-top:1px solid #1a3a5a;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+#bottom-bar .hint{font-size:11px;color:#667}
+.btn{padding:4px 10px;border:1px solid #4a6a8a;background:#1a2a3a;color:#8af;border-radius:8px;cursor:pointer;font-size:12px;transition:all .2s}
+.btn:hover{background:#2a3a5a}.btn.active{background:#00e5ff;color:#000;border-color:#00e5ff}
+.overlay{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(10,10,26,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;overflow-y:auto}
+.overlay h1{font-size:44px;color:#00e5ff;text-shadow:0 0 40px rgba(0,229,255,.6);margin-bottom:8px}
+.overlay h2{font-size:26px;color:#00e5ff;margin-bottom:14px}
+.overlay p{font-size:14px;color:#8899aa;margin-bottom:16px;text-align:center;max-width:560px;line-height:1.7}
+.overlay button{padding:12px 36px;font-size:17px;background:linear-gradient(135deg,#004466,#0088aa);color:#fff;border:2px solid #00e5ff;border-radius:12px;cursor:pointer;transition:all .3s;margin:6px}
+.overlay button:hover{background:linear-gradient(135deg,#006688,#00aaee);transform:scale(1.05)}
+.legend{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:14px}
+.tag{font-size:12px;padding:4px 10px;border-radius:10px;font-weight:600;border:1px solid}
+#leaderboard{margin-top:12px;text-align:left;width:320px}
+#leaderboard div{display:flex;justify-content:space-between;padding:4px 8px;border-bottom:1px solid #1a2a3a;font-size:13px}
+#leaderboard span:first-child{color:#8899aa}#leaderboard span:last-child{color:#00e5ff;font-weight:bold}
+#shop-list{width:600px;max-width:94vw}
+.shop-row{display:flex;align-items:center;gap:12px;padding:10px 14px;margin:6px 0;background:#0d1525;border:1px solid #1a3a5a;border-radius:10px}
+.shop-row .ico{font-size:24px;width:40px;text-align:center}
+.shop-row .info{flex:1}
+.shop-row .info .nm{font-size:14px;color:#fff;font-weight:600}
+.shop-row .info .ds{font-size:11px;color:#667}
+.shop-row .lvl{font-size:11px;color:#00e5ff}
+.shop-row .btn{white-space:nowrap;min-width:110px;text-align:center}
+.shop-row .btn:disabled{opacity:.4;cursor:not-allowed}
+#shop-money{font-size:16px;color:#ffd84d;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="top-bar">
+    <h1>🏭 ФАБРИКА!</h1>
+    <div class="stat">Уровень: <b id="hud-level">1</b></div>
+    <div class="stat">Готово: <b id="hud-prod">0/5</b></div>
+    <div class="stat">Деньги: <b id="hud-money">0$</b></div>
+    <div class="stat">Счёт: <b id="hud-score">0</b></div>
+    <div class="stat">Жизни: <b id="hud-lives" class="lives">⚡⚡⚡</b></div>
+  </div>
+  <canvas id="game"></canvas>
+  <div id="bottom-bar">
+    <span class="hint">Кликни деталь в порту → кликни корпус на ленте · ПКМ по порту — новая деталь · ПКМ в поле — выбросить из рук</span>
+    <div style="display:flex;gap:8px">
+      <button class="btn" id="btn-slow" onclick="activateSlow()">🐢 Тормоз</button>
+      <button class="btn" id="btn-pause" onclick="togglePause()">⏸</button>
+      <button class="btn" onclick="toggleSound()">🔊</button>
+    </div>
+  </div>
+
+  <div id="screen-start" class="overlay">
+    <h1>🏭 ФАБРИКА!</h1>
+    <h2>Сборочная линия</h2>
+    <p>Корпуса едут по конвейеру. Собери каждый по рецепту:
+      возьми деталь из порта сверху и поставь на корпус.<br>
+      Правильная деталь — деньги, ошибка — потеря комбо и штраф.<br>
+      Корпус уехал за край — минус жизнь ⚡.<br>
+      Выполни план смены, получи деньги и купи апгрейды в магазине!</p>
+    <div class="legend" id="start-legend"></div>
+    <button onclick="startGame()">▶ НАЧАТЬ СМЕНУ</button>
+    <button onclick="toggleSound()">🔊 Звук</button>
+    <div id="leaderboard"></div>
+  </div>
+
+  <div id="screen-pause" class="overlay" style="display:none">
+    <h2>⏸ ПАУЗА</h2>
+    <button onclick="togglePause()">▶ Продолжить</button>
+    <button onclick="quitToMenu()">🏠 В меню</button>
+  </div>
+
+  <div id="screen-shop" class="overlay" style="display:none">
+    <h2>🛒 Магазин</h2>
+    <div id="shop-money"></div>
+    <div id="shop-list"></div>
+    <button onclick="continueGame()">▶ НА СЛЕДУЮЩИЙ УРОВЕНЬ</button>
+  </div>
+
+  <div id="screen-end" class="overlay" style="display:none">
+    <h2 id="end-title"></h2>
+    <p id="end-text"></p>
+    <div id="end-leader" class="legend" style="margin-bottom:12px"></div>
+    <button onclick="startGame()">🔄 ЗАНОВО</button>
+    <button onclick="quitToMenu()">🏠 Меню</button>
+  </div>
+</div>
+
+<script>
+// ═══════════════ ЗВУК ═══════════════
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+let soundOn = true;
+function ensureAudio(){ if(!audioCtx) audioCtx = new AudioCtx(); }
+function playTone(freq, dur, type, vol){
+  if(!soundOn) return;
+  ensureAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type || 'square';
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(vol || 0.08, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+function sfx(name){
+  const s = {
+    pick:    [520, 0.08, 'square', 0.05],
+    attach:  [760, 0.1, 'square', 0.06],
+    win:     [880, 0.18, 'triangle', 0.08],
+    coin:    [1250, 0.12, 'sine', 0.06],
+    error:   [180, 0.25, 'sawtooth', 0.08],
+    slow:    [300, 0.25, 'triangle', 0.07],
+    click:   [500, 0.05, 'square', 0.04],
+    reroll:  [640, 0.1, 'square', 0.05],
+    level:   [0, 0.01]
+  };
+  if(name === 'level'){
+    [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playTone(f,0.2,'square',0.07),i*100));
+    return;
+  }
+  const p = s[name];
+  if(p) playTone(...p);
+}
+function toggleSound(){ soundOn = !soundOn; }
+
+// ═══════════════ КАНВАС ═══════════════
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize(){
+  W = Math.min(1200, window.innerWidth - 20);
+  H = Math.min(680, window.innerHeight - 110);
+  canvas.width = W; canvas.height = H;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ═══════════════ УТИЛИТЫ ═══════════════
+function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+function rnd(a,b){ return a + Math.random()*(b-a); }
+function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function lerp(a,b,t){ return a + (b-a)*t; }
+
+// ═══════════════ КОНСТАНТЫ ═══════════════
+const PARTS = {
+  gear:   { icon:'⚙', color:'#ff6b6b', name:'Шестерня' },
+  bolt:   { icon:'🔩', color:'#6bc1ff', name:'Болт' },
+  chip:   { icon:'💾', color:'#6bf58b', name:'Чип' },
+  spring: { icon:'🌀', color:'#ffd84d', name:'Пружина' },
+  batt:   { icon:'🔋', color:'#c58bff', name:'Батарея' },
+  magnet: { icon:'🧲', color:'#ff9b4d', name:'Магнит' }
+};
+const PART_KEYS = Object.keys(PARTS);
+
+const PRODUCTS = [
+  { name:'Механизм',  emoji:'⚙', recipe:['gear','gear','bolt'] },
+  { name:'Робот',     emoji:'🤖', recipe:['bolt','gear','chip'] },
+  { name:'Контроллер',emoji:'🎮', recipe:['chip','chip','bolt'] },
+  { name:'Машинка',   emoji:'🚗', recipe:['gear','bolt','spring'] },
+  { name:'Радио',     emoji:'📻', recipe:['chip','spring','batt'] },
+  { name:'Мотор',     emoji:'🧲', recipe:['magnet','gear','batt'] },
+  { name:'Спутник',   emoji:'🛰', recipe:['chip','batt','magnet','spring'] },
+  { name:'Хронометр', emoji:'⌚', recipe:['gear','spring','chip','bolt'] }
+];
+
+const SHOP = [
+  { id:'auto',  name:'🤖 Автосборщик',   desc:'Робот ставит деталь на ближайший корпус каждые 8с', base:40, max:3 },
+  { id:'port',  name:'🔌 Доп. порт',      desc:'Ещё один порт с деталями (макс 5)', base:60, max:2 },
+  { id:'hand',  name:'✋ Доп. хватка',    desc:'Носи в руке больше деталей (макс 3)', base:50, max:2 },
+  { id:'combo', name:'⚡ Сенсор комбо',   desc:'Комбо-множитель растёт быстрее (шаг 5→4→3)', base:45, max:2 },
+  { id:'life',  name:'❤️ Защитный щит',   desc:'+1 жизнь (макс 5)', base:30, max:2 },
+  { id:'slow',  name:'🐢 Нано-тормоз',    desc:'Тормоз ленты длится дольше (+1с)', base:25, max:4 }
+];
+
+// ═══════════════ СОСТОЯНИЕ ═══════════════
+let S = {};
+function resetState(){
+  S = {
+    level:1, running:false, paused:false, over:false,
+    money:0, earned:0,
+    lives:3, quota:5, prod:0,
+    bodies:[], ports:[], hand:[],
+    spawnT:1.2, clearT:0, overT:0,
+    combo:0, comboNeed:5,
+    slow:0, slowCd:0,
+    autoT:8,
+    up:{ auto:0, port:0, hand:0, combo:0, life:0, slow:0 },
+    partsForLevel:[],
+    particles:[], texts:[],
+    shake:0, mouseX:0, mouseY:0
+  };
+}
+resetState();
+
+function cfg(){
+  const n = S.level - 1;
+  return {
+    speed: 50 + Math.min(n*14, 150),
+    quota: 5 + Math.min(n*2, 15),
+    nProd: Math.min(2 + n, PRODUCTS.length),
+    refill: Math.max(0.5, 1.6 - S.level*0.08),
+    spawnInt: Math.max(1.0, 2.1 - n*0.1)
+  };
+}
+function maxHand(){ return 1 + S.up.hand; }
+function maxLives(){ return 3 + S.up.life; }
+function slowDur(){ return 4 + S.up.slow; }
+function slowCdDur(){ return 20; }
+
+function lvlBeltY(){ return H*0.58; }
+
+// ═══════════════ ИНИЦИАЛИЗАЦИЯ УРОВНЯ ═══════════════
+function initLevel(lv){
+  S.level = lv;
+  S.bodies = []; S.hand = []; S.particles = []; S.texts = [];
+  S.prod = 0; S.spawnT = 1.2; S.clearT = 0; S.combo = 0;
+  const c = cfg();
+  S.quota = c.quota;
+  S.comboNeed = 5 - S.up.combo;
+  // доступные детали = объединение рецептов доступных продуктов
+  S.partsForLevel = [];
+  for(let i=0;i<c.nProd;i++){
+    PRODUCTS[i].recipe.forEach(k=>{ if(!S.partsForLevel.includes(k)) S.partsForLevel.push(k); });
+  }
+  // порты
+  S.ports = [];
+  const nPorts = Math.min(3 + S.up.port, 5);
+  for(let i=0;i<nPorts;i++){
+    const x = W*(i+1)/(nPorts+1);
+    const type = pick(S.partsForLevel);
+    S.ports.push({ x, type, queue:[type,type,type], refill:0 });
+  }
+  updateHUD();
+}
+
+function addMoney(g){
+  S.money += g;
+  S.earned += g;
+}
+
+// ═══════════════ ПОРТЫ ═══════════════
+function portActivePos(p){ return { x:p.x, y:70 }; }
+function hitPort(mx,my){
+  for(const p of S.ports){
+    if(Math.abs(mx-p.x)<38 && my>38 && my<104) return p;
+  }
+  return null;
+}
+function pickUp(p){
+  if(S.hand.length >= maxHand()){
+    sfx('error');
+    addText('Руки заняты!', '#ff6b6b', p.x, 40);
+    return;
+  }
+  if(p.queue.length === 0){ rerollPort(p); return; }
+  S.hand.push(p.queue.pop());
+  sfx('pick');
+  addPart(p.x, 70, PARTS[p.type].color, 6);
+  if(p.queue.length === 0){ p.refill = 0.3; }
+}
+function rerollPort(p){
+  let t = pick(S.partsForLevel);
+  let tries = 0;
+  while(t === p.type && S.partsForLevel.length > 1 && tries < 6){ t = pick(S.partsForLevel); tries++; }
+  p.type = t;
+  p.queue = [t,t,t];
+  p.refill = 1.5;
+  sfx('reroll');
+  addText('Новая деталь', '#00e5ff', p.x, 40);
+}
+
+// ═══════════════ КОРПУСА ═══════════════
+function spawnBody(){
+  const c = cfg();
+  const pi = Math.floor(Math.random()*c.nProd);
+  const prod = PRODUCTS[pi];
+  S.bodies.push({
+    x: W+60, y: lvlBeltY(), w:66, h:52,
+    recipe: prod.recipe.slice(),
+    slots: prod.recipe.map(k=>({k, filled:false})),
+    product: pi, complete:false
+  });
+}
+
+function attachPart(body, partKey){
+  const slot = body.slots.find(s=>!s.filled);
+  if(!slot || slot.k !== partKey) return false;
+  slot.filled = true;
+  S.combo++;
+  const mul = 1 + Math.floor(S.combo / S.comboNeed);
+  const gain = 2*mul;
+  addMoney(gain);
+  const sx = body.x + (slotIdx(body, slot) - (body.slots.length-1)/2)*16;
+  addPart(sx, body.y-4, PARTS[partKey].color, 8);
+  addText('+$'+gain, '#ffd84d', body.x, body.y-40);
+  sfx('attach');
+  if(body.slots.every(s=>s.filled)) completeBody(body);
+  return true;
+}
+function slotIdx(body, slot){ return body.slots.indexOf(slot); }
+
+function completeBody(body){
+  body.complete = true;
+  const mul = 1 + Math.floor(S.combo / S.comboNeed);
+  const pts = body.slots.length * 5 * S.level * mul;
+  addMoney(pts);
+  S.prod++;
+  addPart(body.x, body.y, '#00e5ff', 18);
+  addText('🏭 +$'+pts, '#6bf58b', body.x, body.y-52);
+  sfx('win');
+  if(S.prod >= S.quota && S.clearT <= 0){
+    S.clearT = 1.6;
+    sfx('level');
+  }
+  updateHUD();
+}
+
+function loseBody(body){
+  if(body.complete) return;
+  body.complete = true;
+  S.lives--;
+  S.combo = 0;
+  S.money = Math.max(0, S.money - 2);
+  S.shake = 10;
+  sfx('error');
+  addPart(body.x, body.y, '#ff4444', 14);
+  addText('-⚡ Брак!', '#ff4444', body.x, body.y-40);
+  if(S.lives <= 0 && !S.over){ S.over = true; S.overT = 1.2; }
+  updateHUD();
+}
+
+// ═══════════════ HUD ═══════════════
+function updateHUD(){
+  document.getElementById('hud-level').textContent = S.level;
+  document.getElementById('hud-prod').textContent = Math.min(S.prod,S.quota)+'/'+S.quota;
+  document.getElementById('hud-money').textContent = S.money+'$';
+  document.getElementById('hud-score').textContent = S.earned;
+  document.getElementById('hud-lives').textContent = '⚡'.repeat(Math.max(0,S.lives)) + '🕳'.repeat(Math.max(0,maxLives()-Math.max(0,S.lives)));
+  document.getElementById('btn-slow').className = 'btn'+(S.slow>0?' active':'');
+  document.getElementById('btn-slow').textContent = S.slow>0 ? '🐢 '+S.slow.toFixed(1)+'с' : (S.slowCd>0 ? '🐢 '+S.slowCd.toFixed(0) : '🐢 Тормоз');
+}
+
+// ═══════════════ ЭФФЕКТЫ ═══════════════
+function addPart(x,y,color,n){
+  for(let i=0;i<(n||8);i++){
+    S.particles.push({ x, y, vx:rnd(-90,90), vy:rnd(-90,90), life:rnd(0.3,0.8), color, r:rnd(1.5,3.5) });
+  }
+}
+function addText(txt,color,x,y){
+  S.texts.push({ txt, color:color||'#fff', x, y, t:1.1, vy:-34 });
+}
+
+// ═══════════════ ОБНОВЛЕНИЕ ═══════════════
+function update(dt){
+  if(!S.running || S.paused) return;
+
+  // эффекты живут всегда
+  S.particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;});
+  S.particles = S.particles.filter(p=>p.life>0);
+  S.texts.forEach(t=>{t.y+=t.vy*dt;t.t-=dt;});
+  S.texts = S.texts.filter(t=>t.t>0);
+  S.shake = Math.max(0, S.shake - 30*dt);
+
+  if(S.over){
+    S.overT -= dt;
+    if(S.overT <= 0) showEnd();
+    return;
+  }
+  if(S.clearT > 0){
+    S.clearT -= dt;
+    if(S.clearT <= 0){ S.running = false; openShop(); }
+    return;
+  }
+
+  const c = cfg();
+  const factor = S.slow > 0 ? 0.45 : 1;
+
+  if(S.slow > 0) S.slow -= dt;
+  if(S.slowCd > 0) S.slowCd -= dt;
+
+  // порты: долив деталей
+  S.ports.forEach(p=>{
+    if(p.queue.length < 3){
+      p.refill -= dt*factor;
+      if(p.refill <= 0){
+        p.queue.push(pick(S.partsForLevel));
+        p.refill = c.refill*rnd(0.7,1.3);
+      }
+    }
+  });
+
+  // автосборщик
+  if(S.up.auto > 0){
+    S.autoT -= dt;
+    if(S.autoT <= 0){
+      S.autoT = 8;
+      const bodies = S.bodies.filter(b=>!b.complete).sort((a,b)=>a.x-b.x);
+      if(bodies.length){
+        const b = bodies[0];
+        const next = b.slots.find(s=>!s.filled);
+        if(next){
+          attachPart(b, next.k);
+          addText('🤖', '#6bf58b', b.x, b.y-28);
+        }
+      }
+    }
+  }
+
+  // появление корпусов
+  S.spawnT -= dt*factor;
+  const maxOnBelt = 3 + Math.floor(S.level/2);
+  if(S.spawnT <= 0 && S.bodies.filter(b=>!b.complete).length < maxOnBelt){
+    spawnBody();
+    S.spawnT = c.spawnInt*rnd(0.85,1.25);
+  }
+
+  // движение ленты
+  const beltSpeed = c.speed * factor;
+  S.bodies.forEach(b=>{
+    if(b.complete){
+      b.x += beltSpeed*0.2*dt;
+      b.y -= 70*dt;
+      b.a = (b.a||1) - 1.2*dt;
+      return;
+    }
+    b.x -= beltSpeed*dt;
+  });
+  S.bodies = S.bodies.filter(b=> !b.complete || b.a > 0);
+
+  // корпуса, уехавшие с ленты
+  S.bodies.forEach(b=>{
+    if(!b.complete && b.x < -70) loseBody(b);
+  });
+
+  // комбо-сброс по времени
+  updateHUD();
+}
+
+// ═══════════════ ОТРИСОВКА ═══════════════
+function drawBg(){
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0d1a2d'); g.addColorStop(1,'#0a1520');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle = '#111e30'; ctx.lineWidth = 1;
+  for(let x=0;x<W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  // потолочные балки
+  ctx.strokeStyle='#141f33'; ctx.lineWidth=6;
+  ctx.beginPath(); ctx.moveTo(0,26); ctx.lineTo(W,26); ctx.stroke();
+  ctx.strokeStyle='#101a2c';
+  ctx.beginPath(); ctx.moveTo(0,34); ctx.lineTo(W,34); ctx.stroke();
+}
+
+function drawBelt(){
+  const by = lvlBeltY();
+  const bh = 56;
+  // полотно
+  ctx.fillStyle = '#151826';
+  ctx.fillRect(0, by-bh/2, W, bh);
+  ctx.fillStyle = '#1b2032';
+  ctx.fillRect(0, by-bh/2, W, bh-10);
+  // рёбра
+  const off = (Date.now()/1000 * (S.running && !S.paused ? (S.slow>0?30:70) : 20)) % 26;
+  ctx.strokeStyle = '#242c44'; ctx.lineWidth = 2;
+  for(let x=-off; x<W+26; x+=26){
+    ctx.beginPath(); ctx.moveTo(x, by-bh/2+4); ctx.lineTo(x, by+bh/2-6); ctx.stroke();
+  }
+  // рельсы
+  ctx.fillStyle = '#2a3a5a';
+  ctx.fillRect(0, by-bh/2-4, W, 4);
+  ctx.fillRect(0, by+bh/2, W, 4);
+  ctx.fillStyle = '#3a5a7a';
+  ctx.fillRect(0, by-bh/2-1, W, 2);
+  ctx.fillRect(0, by+bh/2-2, W, 2);
+  // ролики
+  ctx.fillStyle = '#1a2a3a'; ctx.strokeStyle = '#3a5a7a';
+  for(let x=10; x<W; x+=30){
+    ctx.beginPath(); ctx.arc(x, by-bh/2+8, 5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x+15, by+bh/2-8, 5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  }
+  // датчик у конца
+  const sx = 46;
+  ctx.strokeStyle = S.running ? '#ff8844' : '#334';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6,6]);
+  ctx.beginPath(); ctx.moveTo(sx, by-bh/2-10); ctx.lineTo(sx, by+bh/2+10); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font='10px monospace'; ctx.fillStyle='#ff8844'; ctx.textAlign='center';
+  ctx.fillText('🚨 СКЛАД БРАКА', sx+70, by-bh/2-12);
+}
+
+function drawPort(p){
+  const ap = portActivePos(p);
+  const par = PARTS[p.type];
+  // кронштейн
+  ctx.fillStyle = '#182238';
+  ctx.beginPath(); ctx.roundRect(p.x-26, 84, 52, 26, 6); ctx.fill();
+  ctx.strokeStyle = '#2a3a5a'; ctx.stroke();
+  // воронка
+  ctx.fillStyle = '#1c2940';
+  ctx.beginPath(); ctx.moveTo(p.x-20, 88); ctx.lineTo(p.x-10, 74); ctx.lineTo(p.x+10, 74); ctx.lineTo(p.x+20, 88); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#2a3a5a'; ctx.stroke();
+  // стопка деталей
+  for(let i=0;i<p.queue.length;i++){
+    const qx = p.x, qy = 66 - i*16;
+    ctx.beginPath(); ctx.arc(qx, qy, 12, 0, Math.PI*2);
+    ctx.fillStyle = '#0d1525'; ctx.fill();
+    ctx.strokeStyle = par.color; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.font='12px monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(par.icon, qx, qy);
+  }
+  // активная деталь (сверху)
+  const pulse = Math.sin(Date.now()/250)*2;
+  ctx.beginPath(); ctx.arc(ap.x, ap.y, 17+pulse, 0, Math.PI*2);
+  ctx.fillStyle = par.color+'22'; ctx.fill();
+  ctx.strokeStyle = par.color; ctx.lineWidth = 2; ctx.stroke();
+  ctx.font='15px monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(par.icon, ap.x, ap.y);
+  // подпись
+  ctx.font='9px monospace'; ctx.fillStyle = '#556'; ctx.textAlign='center';
+  ctx.fillText(par.name+' · ПКМ — сменить', p.x, 120);
+}
+
+function drawBody(b){
+  const par = PARTS;
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  if(b.complete && b.a !== undefined) ctx.globalAlpha = Math.max(0,b.a);
+  // тень
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(2, 26, 34, 7, 0, 0, Math.PI*2); ctx.fill();
+  // корпус
+  const grd = ctx.createLinearGradient(0,-26,0,26);
+  grd.addColorStop(0,'#3a4a5a'); grd.addColorStop(1,'#1c2434');
+  ctx.fillStyle = grd;
+  ctx.beginPath(); ctx.roundRect(-b.w/2, -26, b.w, 52, 8); ctx.fill();
+  ctx.strokeStyle = b.complete ? '#6bf58b' : '#4a7a9a'; ctx.lineWidth = 2; ctx.stroke();
+  // колёса
+  ctx.fillStyle = '#0d1525'; ctx.strokeStyle = '#4a7a9a';
+  ctx.beginPath(); ctx.arc(-20, 26, 7, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(20, 26, 7, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  // слоты рецепта
+  const n = b.slots.length;
+  b.slots.forEach((s,i)=>{
+    const sx = (i - (n-1)/2)*16;
+    ctx.beginPath(); ctx.arc(sx, -6, 11, 0, Math.PI*2);
+    ctx.fillStyle = s.filled ? '#0d1525' : '#101a2e';
+    ctx.fill();
+    if(s.filled){
+      ctx.strokeStyle = par[s.k].color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.font='12px monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(par[s.k].icon, sx, -6);
+    } else {
+      ctx.strokeStyle = '#2a3a5a'; ctx.lineWidth = 1.5; ctx.stroke();
+      if(s === b.slots.find(x=>!x.filled)){
+        const pulse = Math.sin(Date.now()/180)*2.5;
+        ctx.beginPath(); ctx.arc(sx, -6, 13+pulse, 0, Math.PI*2);
+        ctx.strokeStyle = par[s.k].color; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+    }
+  });
+  // название продукта / статус
+  ctx.font='9px monospace'; ctx.textAlign='center';
+  if(b.complete){
+    ctx.fillStyle = '#6bf58b';
+    ctx.fillText(PRODUCTS[b.product].emoji+' Готово!', 0, -34);
+  } else {
+    ctx.fillStyle = '#7a8aa0';
+    ctx.fillText(PRODUCTS[b.product].emoji+' '+PRODUCTS[b.product].name, 0, 38);
+    if(b.x < 150){
+      ctx.fillStyle = '#ff4444';
+      ctx.fillText('⚠️', 0, -34);
+    }
+  }
+  ctx.restore();
+}
+
+function drawHand(){
+  if(S.hand.length === 0) return;
+  S.hand.forEach((k,i)=>{
+    const hx = S.mouseX + (i - (S.hand.length-1)/2)*18;
+    const hy = S.mouseY + 26;
+    const par = PARTS[k];
+    ctx.beginPath(); ctx.arc(hx, hy, 13, 0, Math.PI*2);
+    ctx.fillStyle = '#0d1525'; ctx.fill();
+    ctx.strokeStyle = par.color; ctx.lineWidth = 2; ctx.stroke();
+    ctx.font='14px monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(par.icon, hx, hy);
+  });
+}
+
+function drawParticles(){
+  S.particles.forEach(p=>{
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fillStyle = p.color; ctx.globalAlpha = Math.max(0,p.life); ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+}
+
+function drawTexts(){
+  S.texts.forEach(t=>{
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, t.t);
+    ctx.font='bold 13px monospace'; ctx.fillStyle = t.color;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.shadowColor = t.color; ctx.shadowBlur = 8;
+    ctx.fillText(t.txt, t.x, t.y);
+    ctx.restore();
+  });
+}
+
+function drawOverlay(){
+  if(S.slow > 0){
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,80,120,0.12)'; ctx.fillRect(0,0,W,H);
+    ctx.font='bold 22px monospace'; ctx.fillStyle = '#00e5ff'; ctx.textAlign='center';
+    ctx.fillText('🐢 ЗАМЕДЛЕНИЕ', W/2, H*0.30);
+    ctx.restore();
+  }
+  if(S.paused){
+    ctx.save(); ctx.fillStyle='rgba(0,0,0,0.5)'; ctx.fillRect(0,0,W,H);
+    ctx.font='bold 36px monospace'; ctx.fillStyle='#00e5ff'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('⏸ ПАУЗА', W/2, H/2); ctx.restore();
+  }
+  if(S.running && S.level === 1 && S.prod === 0 && !S.over){
+    ctx.save();
+    ctx.font='bold 13px monospace'; ctx.fillStyle = '#6bf58b'; ctx.textAlign='center';
+    ctx.fillText('1️⃣ Кликни деталь в порту', W*0.5, 140);
+    ctx.fillText('2️⃣ Поставь её в светящийся слот корпуса', W*0.5, H*0.72);
+    ctx.restore();
+  }
+}
+
+function draw(){
+  ctx.save();
+  if(S.shake > 0) ctx.translate(rnd(-S.shake,S.shake), rnd(-S.shake,S.shake));
+  drawBg();
+  drawBelt();
+  S.ports.forEach(drawPort);
+  S.bodies.forEach(drawBody);
+  drawHand();
+  drawParticles();
+  drawTexts();
+  drawOverlay();
+  ctx.restore();
+  // HUD
+  ctx.save();
+  const tc = S.slow > 0 ? '#00e5ff' : '#8899aa';
+  ctx.font='10px monospace'; ctx.fillStyle = tc; ctx.textAlign='left';
+  ctx.fillText('Скорость ленты: '+Math.round(cfg().speed)+'px/c', 12, H-8);
+  ctx.font='10px monospace'; ctx.fillStyle = '#334'; ctx.textAlign='right';
+  ctx.fillText('P — пауза · S — тормоз', W-12, H-8);
+  ctx.restore();
+}
+
+// ═══════════════ ВВОД ═══════════════
+canvas.addEventListener('mousemove', e=>{
+  const r = canvas.getBoundingClientRect();
+  S.mouseX = e.clientX - r.left;
+  S.mouseY = e.clientY - r.top;
+});
+
+canvas.addEventListener('click', e=>{
+  if(!S.running || S.paused || S.over) return;
+  ensureAudio();
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+
+  // порт
+  const port = hitPort(mx,my);
+  if(port){ pickUp(port); updateHUD(); return; }
+
+  // корпус
+  const by = lvlBeltY();
+  if(Math.abs(my - by) < 60){
+    let target = null, best = 1e9;
+    S.bodies.forEach(b=>{
+      if(b.complete) return;
+      const d = Math.abs(mx - b.x);
+      if(d < 48 && d < best){ best = d; target = b; }
+    });
+    if(target){
+      if(S.hand.length === 0){
+        sfx('error');
+        addText('Возьми деталь в порту!', '#ffd84d', target.x, target.y-52);
+        return;
+      }
+      const k = S.hand.shift();
+      if(!attachPart(target, k)){
+        S.combo = 0;
+        S.money = Math.max(0, S.money - 1);
+        S.shake = 6;
+        sfx('error');
+        addPart(mx,my,'#ff4444',8);
+        addText('Не та деталь! -$1', '#ff6b6b', target.x, target.y-52);
+      }
+      updateHUD();
+      return;
+    }
+  }
+  sfx('click');
+});
+
+canvas.addEventListener('contextmenu', e=>{
+  e.preventDefault();
+  if(!S.running || S.paused || S.over) return;
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const port = hitPort(mx,my);
+  if(port){ rerollPort(port); return; }
+  if(S.hand.length){
+    S.hand = [];
+    sfx('click');
+    addText('Выброшено', '#667', S.mouseX, S.mouseY);
+  }
+});
+
+document.addEventListener('keydown', e=>{
+  if(e.key==='Escape'||e.key==='p'||e.key==='P'||e.key==='з'||e.key==='З'){
+    if(S.running) togglePause();
+  }
+  if(e.key==='s'||e.key==='S'||e.key==='ы'||e.key==='Ы'){
+    if(S.running && !S.paused) activateSlow();
+  }
+});
+
+function activateSlow(){
+  if(S.slowCd > 0 || S.slow > 0 || !S.running || S.paused) return;
+  S.slow = slowDur();
+  S.slowCd = slowCdDur();
+  sfx('slow');
+  updateHUD();
+}
+
+// ═══════════════ ЭКРАНЫ ═══════════════
+function startGame(){
+  document.getElementById('screen-start').style.display = 'none';
+  document.getElementById('screen-end').style.display = 'none';
+  document.getElementById('screen-shop').style.display = 'none';
+  resetState();
+  initLevel(1);
+  S.running = true;
+}
+
+function togglePause(){
+  S.paused = !S.paused;
+  document.getElementById('screen-pause').style.display = S.paused ? 'flex' : 'none';
+  updateHUD();
+}
+
+function quitToMenu(){
+  S.running = false; S.paused = false; S.over = false;
+  document.getElementById('screen-pause').style.display = 'none';
+  document.getElementById('screen-shop').style.display = 'none';
+  document.getElementById('screen-end').style.display = 'none';
+  showLeader();
+  document.getElementById('screen-start').style.display = 'flex';
+}
+
+function openShop(){
+  document.getElementById('screen-shop').style.display = 'flex';
+  renderShop();
+}
+
+function renderShop(){
+  document.getElementById('shop-money').innerHTML = '💰 Деньги: <b>'+S.money+'$</b>';
+  const list = document.getElementById('shop-list');
+  list.innerHTML = '';
+  SHOP.forEach(item=>{
+    const lvl = S.up[item.id];
+    const maxed = lvl >= item.max;
+    const cost = item.base*(lvl+1);
+    const row = document.createElement('div');
+    row.className = 'shop-row';
+    row.innerHTML =
+      '<div class="ico">'+item.name.split(' ')[0]+'</div>'+
+      '<div class="info"><div class="nm">'+item.name+' <span class="lvl">'+(maxed?'МАКС':('ур. '+(lvl+1)+'/'+item.max))+'</span></div>'+
+      '<div class="ds">'+item.desc+'</div></div>';
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.textContent = maxed ? 'МАКС' : 'Купить '+cost+'$';
+    btn.disabled = maxed || S.money < cost;
+    btn.onclick = ()=>{
+      if(S.money < cost || maxed) return;
+      S.money -= cost;
+      S.up[item.id]++;
+      if(item.id === 'life') S.lives = Math.min(S.lives+1, maxLives());
+      sfx('coin');
+      renderShop();
+    };
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+}
+
+function continueGame(){
+  document.getElementById('screen-shop').style.display = 'none';
+  initLevel(S.level+1);
+  S.running = true;
+}
+
+function showEnd(){
+  saveRecord(S.earned, S.level);
+  document.getElementById('end-title').textContent = '💥 ЛИНИЯ ВСТАЛА!';
+  document.getElementById('end-text').innerHTML =
+    'Достигнут уровень <b style="color:#00e5ff">'+S.level+'</b><br>'+
+    'Собрано изделий: <b style="color:#6bf58b">'+S.prod+'/'+S.quota+'</b><br>'+
+    'Счёт: <b style="color:#00e5ff">'+S.earned+'</b>';
+  const el = document.getElementById('end-leader');
+  const recs = getRecords();
+  el.innerHTML = recs.length
+    ? '<span class="tag" style="color:#ffd84d;border-color:#ffd84d">🏆 Рекорд: '+recs[0].score+' (ур.'+recs[0].level+')</span>'
+    : '';
+  document.getElementById('screen-end').style.display = 'flex';
+}
+
+// ═══════════════ РЕКОРДЫ ═══════════════
+function saveRecord(score, level){
+  let recs = JSON.parse(localStorage.getItem('fl_records') || '[]');
+  recs.push({ score, level, date:new Date().toLocaleDateString('ru') });
+  recs.sort((a,b)=>b.score-a.score);
+  recs = recs.slice(0,10);
+  localStorage.setItem('fl_records', JSON.stringify(recs));
+}
+function getRecords(){ return JSON.parse(localStorage.getItem('fl_records') || '[]'); }
+function showLeader(){
+  const recs = getRecords();
+  const el = document.getElementById('leaderboard');
+  if(!recs.length){ el.innerHTML = '<div style="color:#556;text-align:center">Пока нет рекордов — стань первым!</div>'; return; }
+  el.innerHTML = '<div style="font-weight:bold;color:#00e5ff;margin-bottom:4px">🏆 Топ-10</div>' +
+    recs.map((r,i)=>`<div><span>#${i+1} Ур.${r.level} · ${r.date}</span><span>${r.score}</span></div>`).join('');
+}
+
+// ═══════════════ ГЛАВНЫЙ ЦИКЛ ═══════════════
+let last = 0;
+function loop(ts){
+  const dt = Math.min((ts - last)/1000, 0.05);
+  last = ts;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// стартовое окно: легенда деталей
+const legend = document.getElementById('start-legend');
+legend.innerHTML = PART_KEYS.map(k=>{
+  const p = PARTS[k];
+  return '<span class="tag" style="color:'+p.color+';border-color:'+p.color+'">'+p.icon+' '+p.name+'</span>';
+}).join('');
+showLeader();
+</script>
+</body>
+</html>
